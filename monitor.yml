@@ -1,0 +1,57 @@
+name: Monitor de ofertas
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # a cada 10 minutos (o GitHub pode atrasar um pouco)
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "normal = busca e avisa | --teste = só manda um alerta de teste | --dry = busca sem avisar"
+        type: choice
+        default: normal
+        options:
+          - normal
+          - --teste
+          - --dry
+
+permissions:
+  contents: write   # necessário para salvar o estado (anúncios já avisados)
+
+concurrency:
+  group: monitor-ofertas
+  cancel-in-progress: false
+
+jobs:
+  monitorar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Buscar ofertas e avisar
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          ML_CLIENT_ID: ${{ secrets.ML_CLIENT_ID }}
+          ML_CLIENT_SECRET: ${{ secrets.ML_CLIENT_SECRET }}
+          LIMITE: "1600"
+          MODO: ${{ github.event.inputs.modo }}
+        run: |
+          ARGS=""
+          if [ -n "$MODO" ] && [ "$MODO" != "normal" ]; then ARGS="$MODO"; fi
+          python monitor_ofertas.py $ARGS
+
+      - name: Salvar estado
+        run: |
+          if [ -f estado_ofertas.json ]; then
+            git config user.name "monitor-bot"
+            git config user.email "monitor-bot@users.noreply.github.com"
+            git add estado_ofertas.json
+            if ! git diff --cached --quiet; then
+              git commit -m "Atualiza estado do monitor"
+              git push
+            fi
+          fi
